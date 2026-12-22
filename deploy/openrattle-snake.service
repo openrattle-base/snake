@@ -1,0 +1,26 @@
+[Unit]
+Description=OpenRattle snake API and Rattle referee
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/openrattle-snake/current/server/server.js
+Environment=PORT=3197 NODE_ENV=production REFEREE_PATH=/opt/openrattle-snake/current/dist/referee DATA_FILE=/var/lib/openrattle-snake/snake.json
+# This service holds no key and no secret. It reads the chain only to check wallet signatures.
+DynamicUser=yes
+StateDirectory=openrattle-snake
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+MemoryMax=300M
+TasksMax=64
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
