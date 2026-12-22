@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Proved (the default) and compiled at O3. The build fails unless every proof checks.
+rattle_binary(
+    name = "referee",
+    o3 = True,
+    deps = ["@rattle//library/std"],
+)

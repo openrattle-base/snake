@@ -1,0 +1,222 @@
+//! The referee of OpenRattle's snake game.
+//!
+//! It reads a seed and a list of moves, plays the whole game, and prints the score.
+//! The browser plays by the same rules in JavaScript (engine/engine.mjs), and the server
+//! trusts only what this program prints.
+//!
+//! Input, on standard input:
+//!   line 1: the seed, a decimal number below 2^32
+//!   line 2: one character for each tick: U, R, D, L to turn, anything else to go straight
+//! Output: "score ticks status"
+
+#![dialect(Rust)]
+
+use std::io;
+
+const W: usize = 20;
+const H: usize = 20;
+const CELLS: usize = 400;
+const MAX_TICKS: usize = 20000;
+const STARVE: usize = 400;
+
+const RUNNING: u8 = 0;
+const HIT_WALL: u8 = 1;
+const HIT_SELF: u8 = 2;
+const STARVED: u8 = 3;
+const BOARD_FULL: u8 = 4;
+const OUT_OF_TIME: u8 = 5;
+
+struct Game {
+    /// A ring of cell numbers, tail first.
+    body: [u16; 400],
+    tail: usize,
+    len: usize,
+    occupied: [bool; 400],
+    /// 0 up, 1 right, 2 down, 3 left.
+    dir: u8,
+    food: usize,
+    rng: u32,
+    score: u32,
+    ticks: usize,
+    hungry: usize,
+    status: u8,
+}
+
+fn xorshift(state: u32) -> u32 {
+    let mut x = state;
+    x ^= x.wrapping_shl(13);
+    x ^= x.wrapping_shr(17);
+    x ^= x.wrapping_shl(5);
+    x
+}
+
+fn new_game(seed: u32) -> Game {
+    let mut game = Game {
+        body: [0; 400],
+        tail: 0,
+        len: 3,
+        occupied: [false; 400],
+        dir: 1,
+        food: 0,
+        rng: if seed == 0 { 0x9e3779b9 } else { seed },
+        score: 0,
+        ticks: 0,
+        hungry: 0,
+        status: RUNNING,
+    };
+    let row = H / 2;
+    let mut i = 0;
+    while i < 3 {
+        let cell = row * W + (W / 2 - 2 + i);
+        game.body[i] = cell as u16;
+        game.occupied[cell] = true;
+        i += 1;
+    }
+    place_food(&mut game);
+    game
+}
+
+fn place_food(game: &mut Game) {
+    let free = CELLS - game.len;
+    if free == 0 {
+        game.status = BOARD_FULL;
+        return;
+    }
+    game.rng = xorshift(game.rng);
+    let mut skip = (game.rng as usize) % free;
+    let mut cell = 0;
+    while cell < CELLS {
+        if !game.occupied[cell] {
+            if skip == 0 {
+                game.food = cell;
+                return;
+            }
+            skip -= 1;
+        }
+        cell += 1;
+    }
+}
+
+/// One tick. `turn` is a direction 0..3, or 4 to keep going straight.
+fn step(game: &mut Game, turn: u8) {
+    if game.status != RUNNING {
+        return;
+    }
+    if turn < 4 && (turn + 2) % 4 != game.dir {
+        game.dir = turn;
+    }
+
+    let at = game.body[(game.tail + game.len - 1) % CELLS] as usize;
+    let x = at % W;
+    let y = at / W;
+    let mut nx = x;
+    let mut ny = y;
+    if game.dir == 0 {
+        if y == 0 {
+            game.status = HIT_WALL;
+            return;
+        }
+        ny = y - 1;
+    } else if game.dir == 1 {
+        if x == W - 1 {
+            game.status = HIT_WALL;
+            return;
+        }
+        nx = x + 1;
+    } else if game.dir == 2 {
+        if y == H - 1 {
+            game.status = HIT_WALL;
+            return;
+        }
+        ny = y + 1;
+    } else {
+        if x == 0 {
+            game.status = HIT_WALL;
+            return;
+        }
+        nx = x - 1;
+    }
+    let next = ny * W + nx;
+
+    game.ticks += 1;
+    if next == game.food {
+        game.body[(game.tail + game.len) % CELLS] = next as u16;
+        game.len += 1;
+        game.occupied[next] = true;
+        game.score += 1;
+        game.hungry = 0;
+        place_food(game);
+    } else {
+        let last = game.body[game.tail] as usize;
+        game.occupied[last] = false;
+        game.tail = (game.tail + 1) % CELLS;
+        game.len -= 1;
+        if game.occupied[next] {
+            game.status = HIT_SELF;
+            return;
+        }
+        game.body[(game.tail + game.len) % CELLS] = next as u16;
+        game.len += 1;
+        game.occupied[next] = true;
+        game.hungry += 1;
+        if game.hungry >= STARVE {
+            game.status = STARVED;
+            return;
+        }
+    }
+    if game.status == RUNNING && game.ticks >= MAX_TICKS {
+        game.status = OUT_OF_TIME;
+    }
+}
+
+fn turn_of(c: char) -> u8 {
+    if c == 'U' {
+        0
+    } else if c == 'R' {
+        1
+    } else if c == 'D' {
+        2
+    } else if c == 'L' {
+        3
+    } else {
+        4
+    }
+}
+
+/// The digits of the line, as a number that wraps at 2^32. Other characters are skipped.
+fn seed_of(line: &str) -> u32 {
+    let mut seed: u32 = 0;
+    for c in line.chars() {
+        if c >= '0' && c <= '9' {
+            let digit = (c as u32) - ('0' as u32);
+            seed = seed.wrapping_mul(10).wrapping_add(digit);
+        }
+    }
+    seed
+}
+
+fn main() {
+    let input = io::stdin();
+    let mut first = String::new();
+    let mut second = String::new();
+    if input.read_line(&mut first).is_err() {
+        println!("error");
+        return;
+    }
+    if input.read_line(&mut second).is_err() {
+        println!("error");
+        return;
+    }
+
+    let mut game = new_game(seed_of(first.as_str()));
+    for c in second.as_str().chars() {
+        if game.status != RUNNING {
+            break;
+        }
+        if c == '\n' || c == '\r' {
+            break;
+        }
+        step(&mut game, turn_of(c));
+    }
+    println!("{} {} {}", game.score, game.ticks, game.status);
+}

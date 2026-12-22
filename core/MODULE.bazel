@@ -1,0 +1,4 @@
+"""The referee of OpenRattle's snake game. CI points this at upstream Rattle's sources with
+--override_module=rattle=$RATTLE_WORKSPACE."""
+
+bazel_dep(name = "rattle")

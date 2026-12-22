@@ -1,0 +1,71 @@
+# Proves and builds the referee with the Rattle compiler, then checks it against the JavaScript rules.
+name: Prove
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["core/**", "engine/**", "test/**", ".github/workflows/prove.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      # Unofficial action. It installs a compiler whose SHA-256 several independent bootstraps of
+      # anthropics/rattle@3237c1496 reported, and fetches upstream's sources for its Bazel rules.
+      - uses: CS21B043/setup-rattle@243b80176b64ddf5616130a495b682075519e625
+        id: rattle
+
+      - name: Quick build without proofs
+        run: |
+          cd "$RATTLE_WORKSPACE"
+          libs="core os access heap global alloc std"
+          bazel build --output_groups=code $(for c in $libs; do echo "//library/$c"; done)
+          args=$(for c in $libs; do echo "$c=bazel-bin/library/$c/$c.rti"; done)
+          # shellcheck disable=SC2086
+          rattle build --unproved --crate-name referee --output "$RUNNER_TEMP/referee-unproved" \
+            --library-crates core,os,access,heap,global,alloc,std $args \
+            referee="$GITHUB_WORKSPACE/core/src/main.rt",core,std
+          printf '1\nSSSS\n' | "$RUNNER_TEMP/referee-unproved"
+
+      - name: Compare the unproved build with the JavaScript rules
+        run: node test/differential.mjs "$RUNNER_TEMP/referee-unproved" 300
+
+      - name: Prove and build
+        working-directory: core
+        run: |
+          start=$(date +%s)
+          bazel build --override_module=rattle="$RATTLE_WORKSPACE" //:referee 2>&1 | tee "$RUNNER_TEMP/prove.log"
+          echo "proved and built in $(( $(date +%s) - start )) s"
+          out=$(bazel cquery --override_module=rattle="$RATTLE_WORKSPACE" --output=files //:referee 2>/dev/null)
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$out" "$GITHUB_WORKSPACE/dist/referee"
+          chmod 755 "$GITHUB_WORKSPACE/dist/referee"
+
+      - name: Compare the proved build with the JavaScript rules
+        run: node test/differential.mjs dist/referee 1000
+
+      - name: Describe the binary
+        run: |
+          cd dist
+          sha256sum referee | tee referee.sha256
+          ls -l referee
+          file referee
+          {
+            echo "rattle_commit=$RATTLE_COMMIT"
+            echo "source_commit=$GITHUB_SHA"
+            echo "size=$(stat -c %s referee)"
+            echo "sha256=$(cut -d' ' -f1 referee.sha256)"
+          } | tee build.txt
+          cp "$RUNNER_TEMP/prove.log" prove.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: referee
+          path: dist/
