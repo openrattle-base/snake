@@ -17,6 +17,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The proofs need more disk than a fresh runner has free. These tools are never used here.
+      - name: Free disk space
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium \
+            /opt/hostedtoolcache/CodeQL /opt/hostedtoolcache/PyPy /opt/hostedtoolcache/go
+          sudo docker image prune -af > /dev/null || true
+          df -h / | tail -1
+
       # Unofficial action. It installs a compiler whose SHA-256 several independent bootstraps of
       # anthropics/rattle@3237c1496 reported, and fetches upstream's sources for its Bazel rules.
       - uses: CS21B043/setup-rattle@243b80176b64ddf5616130a495b682075519e625
@@ -40,6 +50,7 @@ jobs:
       - name: Prove and build
         working-directory: core
         run: |
+          set -o pipefail
           start=$(date +%s)
           bazel build --override_module=rattle="$RATTLE_WORKSPACE" //:referee 2>&1 | tee "$RUNNER_TEMP/prove.log"
           echo "proved and built in $(( $(date +%s) - start )) s"
